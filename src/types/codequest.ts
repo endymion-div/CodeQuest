@@ -55,6 +55,7 @@ export type NavSection =
   | 'achievements'
   | 'mistakes'
   | 'analytics'
+  | 'cp_engine'
   | 'plan'
   | 'profile'
   | 'settings';

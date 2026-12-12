@@ -20,8 +20,15 @@ import {
   verifyPassword,
   verifySessionToken,
 } from './server/db.ts';
+import { CP_DAG_NODES } from './src/data/cpProfilesAndProblems.ts';
+import { EMPIRICAL_DAG_EDGES, summarizeSyntheticCohort } from './src/data/cpSyntheticCohort.ts';
+import {
+  mapCodeforcesApiSubmissions,
+  type RawCodeforcesSubmission,
+} from './src/utils/cpMasteryEngine.ts';
 import {
   generateAnalyticsInsight,
+  generateGroundedCPExplanation,
   generatePersonalizedLearningPlan,
   generateTutorResponse,
 } from './server/gemini.ts';
@@ -762,6 +769,157 @@ app.post(
       res.json({ insight });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to generate AI insight.';
+      res.status(502).json({ error: message });
+    }
+  }
+);
+
+// ---------- CP MASTERY INTELLIGENCE ENGINE ROUTES ----------
+
+const cfCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    payload: {
+      user: { handle: string; rating?: number; maxRating?: number; rank?: string };
+      submissions: ReturnType<typeof mapCodeforcesApiSubmissions>;
+    };
+  }
+>();
+
+app.get('/api/cp/cohort', (_req, res) => {
+  res.json({
+    summary: summarizeSyntheticCohort(),
+    dagNodes: CP_DAG_NODES,
+    dagEdges: EMPIRICAL_DAG_EDGES,
+  });
+});
+
+app.get('/api/cp/codeforces/:handle', rateLimit(15, 60_000), async (req, res) => {
+  const handle = String(req.params.handle || '').trim();
+  if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(handle)) {
+    res.status(400).json({ error: 'Enter a valid Codeforces handle (2-32 alphanumeric chars).' });
+    return;
+  }
+
+  const cacheKey = handle.toLowerCase();
+  const cached = cfCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.json({ ...cached.payload, cached: true });
+    return;
+  }
+
+  try {
+    const encoded = encodeURIComponent(handle);
+    const [infoResp, statusResp] = await Promise.all([
+      fetch(`https://codeforces.com/api/user.info?handles=${encoded}`, {
+        signal: AbortSignal.timeout(6000),
+      }),
+      fetch(`https://codeforces.com/api/user.status?handle=${encoded}&from=1&count=80`, {
+        signal: AbortSignal.timeout(6000),
+      }),
+    ]);
+
+    if (!infoResp.ok || !statusResp.ok) {
+      res.status(502).json({
+        error: `Codeforces API returned HTTP ${infoResp.status}/${statusResp.status}. Try again or use CSV/JSON import or a synthetic profile.`,
+      });
+      return;
+    }
+
+    const infoJson = (await infoResp.json()) as {
+      status: string;
+      comment?: string;
+      result?: { handle: string; rating?: number; maxRating?: number; rank?: string }[];
+    };
+    const statusJson = (await statusResp.json()) as {
+      status: string;
+      comment?: string;
+      result?: RawCodeforcesSubmission[];
+    };
+
+    if (infoJson.status !== 'OK' || !infoJson.result?.[0]) {
+      res.status(404).json({
+        error: infoJson.comment || `Codeforces handle "${handle}" was not found.`,
+      });
+      return;
+    }
+    if (statusJson.status !== 'OK' || !Array.isArray(statusJson.result)) {
+      res.status(502).json({
+        error: statusJson.comment || 'Unable to load submissions from Codeforces API.',
+      });
+      return;
+    }
+
+    const submissions = mapCodeforcesApiSubmissions(statusJson.result);
+    if (submissions.length === 0) {
+      res.status(404).json({
+        error: `Handle "${handle}" has no tagged submissions available in recent history.`,
+      });
+      return;
+    }
+
+    const payload = {
+      user: infoJson.result[0],
+      submissions,
+    };
+    cfCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, payload });
+    res.json({ ...payload, cached: false });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Codeforces API timed out or was unreachable.';
+    res.status(502).json({
+      error: `Could not reach Codeforces API (${msg}). Use CSV/JSON upload or our 220-user synthetic dataset.`,
+    });
+  }
+});
+
+app.post(
+  '/api/cp/explain',
+  requireAuth,
+  rateLimit(15, 60_000),
+  async (req: AuthedRequest, res) => {
+    try {
+      const {
+        handle,
+        effectiveRating,
+        zpdWindow,
+        problemTitle,
+        topicLabel,
+        evidenceStat,
+        rootCauses,
+        keyInsight,
+      } = req.body as {
+        handle?: string;
+        effectiveRating?: number;
+        zpdWindow?: string;
+        problemTitle?: string;
+        topicLabel?: string;
+        evidenceStat?: string;
+        rootCauses?: string[];
+        keyInsight?: string;
+      };
+
+      if (!problemTitle || !topicLabel || !evidenceStat) {
+        res.status(400).json({ error: 'Missing required telemetry fields for explanation.' });
+        return;
+      }
+
+      const explanation = await generateGroundedCPExplanation({
+        handle: handle || 'coder',
+        effectiveRating: Number(effectiveRating || 1200),
+        zpdWindow: zpdWindow || '1300-1400',
+        problemTitle,
+        topicLabel,
+        evidenceStat,
+        rootCauses: Array.isArray(rootCauses) ? rootCauses.slice(0, 3) : [],
+        keyInsight: keyInsight || '',
+      });
+
+      res.json({ explanation });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to generate Gemini explanation.';
       res.status(502).json({ error: message });
     }
   }

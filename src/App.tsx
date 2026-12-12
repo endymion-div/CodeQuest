@@ -8,6 +8,7 @@ import {
   Compass,
   Flame,
   FolderGit2,
+  GitBranch,
   LayoutDashboard,
   LogOut,
   Palette,
@@ -26,6 +27,7 @@ import { AuthModal } from './components/AuthModal';
 import { BossBattleView } from './components/BossBattleView';
 import { ChallengeArenaView } from './components/ChallengeArenaView';
 import { CodeBattleView } from './components/CodeBattleView';
+import { CPMasteryEngineView } from './components/CPMasteryEngineView';
 import {
   AchievementsView,
   LeaderboardView,
@@ -70,6 +72,7 @@ const SIDEBAR_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboa
   { id: 'achievements', label: 'Achievements', icon: Award },
   { id: 'mistakes', label: 'Mistakes', icon: Bug },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { id: 'cp_engine', label: 'CP Mastery Engine', icon: GitBranch },
   { id: 'plan', label: 'Learning Path', icon: Calendar },
   { id: 'profile', label: 'Profile', icon: User },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -154,9 +157,13 @@ export default function App() {
     }
   }
 
-  // Support ?autostart=1 for instant demo workspace verification
+  // Support ?autostart=1 (and optional ?view=cp_engine) for instant workspace verification
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view');
+    if (viewParam === 'cp_engine') {
+      setActiveSection('cp_engine');
+    }
     if (params.get('autostart') === '1' && !authToken) {
       void handleDemoLogin();
     }
@@ -752,6 +759,8 @@ export default function App() {
           {activeSection === 'analytics' && (
             <AnalyticsView authToken={authToken} state={userState} />
           )}
+
+          {activeSection === 'cp_engine' && <CPMasteryEngineView authToken={authToken} />}
 
           {activeSection === 'plan' && (
             <LearningPlanView

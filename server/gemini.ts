@@ -186,3 +186,44 @@ Recent Mistakes: ${params.recentMistakes.join('; ') || 'None'}`,
 
   return (response.text || '').trim();
 }
+
+export async function generateGroundedCPExplanation(params: {
+  handle: string;
+  effectiveRating: number;
+  zpdWindow: string;
+  problemTitle: string;
+  topicLabel: string;
+  evidenceStat: string;
+  rootCauses: string[];
+  keyInsight: string;
+}): Promise<string> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Please add your Gemini API key in Settings > Secrets.'
+    );
+  }
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: `You are an Explainable Competitive Programming Coach. Write a crisp 3-sentence coaching explanation for why this problem was chosen, referencing ONLY the exact computed stats provided below (do NOT invent or alter any numbers).
+
+Coder Handle: ${params.handle}
+Effective Rating: ${params.effectiveRating} | Target ZPD Window: ${params.zpdWindow}
+Recommended Problem: ${params.problemTitle} (${params.topicLabel})
+Computed Topic Evidence: ${params.evidenceStat}
+Detected Root Causes: ${params.rootCauses.join(' | ') || 'Direct topic consolidation'}
+Key Algorithmic Insight: ${params.keyInsight}`,
+    config: {
+      systemInstruction:
+        'Ground every claim strictly in the provided telemetry. State the missing prerequisite, cite the computed evidence, and explain what solving this problem unlocks next in 3 concise sentences.',
+    },
+  });
+
+  const text = (response.text || '').trim();
+  if (!text) {
+    throw new Error('Empty response received from Gemini API.');
+  }
+  return text;
+}
+

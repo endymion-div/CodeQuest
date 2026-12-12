@@ -75,6 +75,13 @@ export function DashboardView({
             >
               Daily Challenge
             </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('cp_engine')}
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-4 py-3 text-sm font-medium text-cyan-200 hover:bg-cyan-500/20 whitespace-nowrap shrink-0"
+            >
+              CP Mastery Engine
+            </button>
           </div>
         </div>
 
